@@ -1,5 +1,18 @@
 # Cambios
 
+## [0.1.1] - 2026-11-30
+
+- Corregido: al añadir estaciones, el aviso de SiAR «La presente consulta rebasaría el número máximo de datos
+  permitidos en un minuto» se mostraba como credenciales no aceptadas.
+- Mucho menos consumo de datos: las estaciones se comprueban con datos diarios y en cada consulta solo se
+  piden las medias horas que faltan.
+- Las consultas se ajustan al límite por minuto de la cuenta; lo que no cabe se descarga después, y el
+  intervalo se alarga si el límite diario lo exige.
+- Un límite alcanzado ya no impide añadir la integración ni provoca que se pida de nuevo la contraseña.
+- Si SiAR rechaza una consulta de datos con las credenciales ya verificadas, se indica así.
+- Las pantallas de estaciones muestran los límites de la cuenta; el sensor de peticiones añade el límite
+  de datos por minuto y el intervalo usado.
+
 ## [0.1.0] - 2026-11-27
 
 Primera versión.

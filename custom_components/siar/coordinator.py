@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -12,7 +13,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import Reading, SiarAuthError, SiarClient, SiarError
+from .api import HALF_HOURS, Query, Reading, SiarAuthError, SiarClient, SiarError, SiarRateLimitError
 from .const import (
     AUTH_FAILURES_BEFORE_REAUTH,
     CONF_INTERVAL,
@@ -22,7 +23,9 @@ from .const import (
     DEFAULT_INTERVAL,
     DOMAIN,
     HOURLY_DAYS_BACK,
+    QUOTA_SHARE,
     STALE_AFTER,
+    STALLS_BEFORE_WARNING,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -77,45 +80,120 @@ def summarize(codes: list[str], hourly: list[Reading], daily: list[Reading], now
 
 
 class SiarCoordinator(DataUpdateCoordinator[SiarData]):
-    """One account, several stations, as few requests as possible."""
+    """One account, several stations, within the limits of the account.
+
+    A refresh is a queue of queries. When the limit per minute does not allow all
+    of them, what has arrived is published and the rest follows a little later.
+    """
 
     config_entry: SiarConfigEntry
 
     def __init__(self, hass: HomeAssistant, entry: SiarConfigEntry, client: SiarClient) -> None:
+        self.configured_interval = timedelta(minutes=entry.options.get(CONF_INTERVAL, DEFAULT_INTERVAL))
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
             name=DOMAIN,
-            update_interval=timedelta(minutes=entry.options.get(CONF_INTERVAL, DEFAULT_INTERVAL)),
+            update_interval=self.configured_interval,
         )
         self.client = client
         self.account_device_id = ""  # filled in before the platforms are set up
         self.codes: list[str] = sorted(entry.options.get(CONF_STATIONS, {}))
-        self._daily: list[Reading] = []
+        self._hourly: dict[tuple[str, datetime], Reading] = {}
+        self._daily: dict[tuple[str, datetime], Reading] = {}
         self._daily_at: datetime | None = None
+        self._pending: list[Query] = []
+        self._stalls = 0
         self._auth_failures = 0
+
+    def normal_interval(self) -> timedelta:
+        """The chosen interval, longer if the daily limit of records asks for it."""
+        limit = self.client.records_per_day
+        if limit is None:
+            return self.configured_interval
+        # worst case: each refresh counts a whole day of every station
+        minutes = min(1440, math.ceil(len(self.codes) * HALF_HOURS * 1440 / (limit * QUOTA_SHARE)))
+        return max(self.configured_interval, timedelta(minutes=minutes))
+
+    def _plan(self, now: datetime) -> list[Query]:
+        """What is missing: half hours from the newest day held, daily records now and then."""
+        today = now.date()
+        have_today = {code for code, when in self._hourly if when.date() >= today}
+        queries = self.client.plan([c for c in self.codes if c in have_today], today, today, hourly=True)
+        missing = [c for c in self.codes if c not in have_today]
+        queries += self.client.plan(missing, today - timedelta(days=HOURLY_DAYS_BACK), today, hourly=True)
+        # last: the current weather matters more
+        if self._daily_at is None or now - self._daily_at >= DAILY_REFRESH or self._daily_at.date() != today:
+            queries += self.client.plan(self.codes, today - timedelta(days=DAILY_DAYS_BACK), today, hourly=False)
+            self._daily_at = now
+        return queries
+
+    def _forget_plan(self) -> None:
+        self._pending = []
+        self._daily_at = None
+        self.update_interval = self.normal_interval()
+
+    async def _download(self, now: datetime) -> SiarRateLimitError | None:
+        """Run the queue. Returns the limit that stopped it, if any."""
+        done = 0
+        try:
+            if not self._pending:
+                await self.client.ensure_login()
+                self._pending = self._plan(now)
+            while self._pending:
+                query = self._pending[0]
+                cache = self._hourly if query.hourly else self._daily
+                cache.update({(r.station, r.time): r for r in await self.client.fetch(query)})
+                self._pending.pop(0)
+                done += 1
+        except SiarRateLimitError as err:
+            self._stalls = 0 if done else self._stalls + 1
+            return err
+        self._stalls = 0
+        return None
 
     async def _async_update_data(self) -> SiarData:
         now = dt_util.utcnow()
-        today = now.date()
         try:
-            hourly = await self.client.readings(self.codes, today - timedelta(days=HOURLY_DAYS_BACK), today, hourly=True)
-            if self._daily_at is None or now - self._daily_at >= DAILY_REFRESH or self._daily_at.date() != today:
-                self._daily = await self.client.readings(self.codes, today - timedelta(days=DAILY_DAYS_BACK), today, hourly=False)
-                self._daily_at = now
+            limited = await self._download(now)
         except SiarAuthError as err:
+            self._forget_plan()
             self._auth_failures += 1
             if err.definitive or self._auth_failures >= AUTH_FAILURES_BEFORE_REAUTH:
                 raise ConfigEntryAuthFailed(f"SiAR rechaza las credenciales: {err}") from None
             raise UpdateFailed(f"SiAR rechaza la petición: {err}") from None
         except SiarError as err:
+            self._forget_plan()
             raise UpdateFailed(str(err)) from None
         self._auth_failures = 0
 
-        try:
-            accesses = await self.client.refresh_accesses()
-        except SiarError as err:  # only informative: never lose the weather data over it
-            _LOGGER.debug("No se pueden leer los límites de la cuenta: %s", err)
-            accesses = {}
-        return SiarData(summarize(self.codes, hourly, self._daily, now), accesses)
+        normal = self.normal_interval()
+        if limited is None:
+            self.update_interval = normal
+            try:
+                accesses = await self.client.refresh_accesses()
+            except SiarError as err:  # only informative: never lose the weather data over it
+                _LOGGER.debug("No se pueden leer los límites de la cuenta: %s", err)
+                accesses = {}
+        else:
+            wait = normal
+            if not limited.daily:
+                # wait longer each time that nothing at all gets through
+                wait = min(normal, timedelta(seconds=limited.retry_after * 2 ** max(self._stalls - 1, 0)))
+            self.update_interval = wait
+            level = logging.WARNING if limited.daily or self._stalls == STALLS_BEFORE_WARNING else logging.DEBUG
+            _LOGGER.log(
+                level,
+                "Descarga aplazada %s s por los límites de SiAR (datos por minuto: %s; por día: %s): %s",
+                int(wait.total_seconds()),
+                self.client.records_per_minute,
+                self.client.records_per_day,
+                limited,
+            )
+            accesses = self.client.accesses
+
+        today = now.date()
+        self._hourly = {k: r for k, r in self._hourly.items() if k[1].date() >= today - timedelta(days=HOURLY_DAYS_BACK + 1)}
+        self._daily = {k: r for k, r in self._daily.items() if k[1].date() >= today - timedelta(days=DAILY_DAYS_BACK + 1)}
+        return SiarData(summarize(self.codes, list(self._hourly.values()), list(self._daily.values()), now), accesses)

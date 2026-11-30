@@ -14,8 +14,11 @@ DEFAULT_INTERVAL: Final = 60  # minutes
 MIN_INTERVAL: Final = 30  # SiAR records are half-hourly
 MAX_INTERVAL: Final = 360
 DAILY_REFRESH: Final = timedelta(hours=3)  # daily records change once a day
-HOURLY_DAYS_BACK: Final = 2
-DAILY_DAYS_BACK: Final = 8
+HOURLY_DAYS_BACK: Final = 1  # first download: yesterday (for today's rain in local time) and today
+DAILY_DAYS_BACK: Final = 7
+CHECK_DAYS_BACK: Final = 4  # daily records asked for to check a station in the set-up
+QUOTA_SHARE: Final = 0.8  # part of the daily record limit that refreshes may use
+STALLS_BEFORE_WARNING: Final = 3
 STALE_AFTER: Final = timedelta(hours=48)  # older half-hourly records are not "current"
 AUTH_FAILURES_BEFORE_REAUTH: Final = 3  # ambiguous refusals (HTTP 500)
 

@@ -13,7 +13,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from custom_components.siar.const import DOMAIN
 from custom_components.siar.diagnostics import async_get_config_entry_diagnostics
 
-from .conftest import PASSWORD, USER, make_entry
+from .conftest import OVER_MINUTE, PASSWORD, USER, make_entry
 
 
 async def setup(hass, codes=("XX01",)):
@@ -103,10 +103,81 @@ async def test_few_requests_per_refresh(hass, siar, freezer):
     assert siar.count("obtenerToken") == 0
 
 
+async def test_asks_only_for_what_is_new(hass, siar, freezer):
+    def asked(kind: str) -> list[tuple[str, str]]:
+        return [(dict(q)["FechaInicial"], dict(q)["FechaFinal"]) for path, q in siar.calls if kind in path]
+
+    await setup(hass)
+    assert asked("Horarios") == [("2026-05-09", "2026-05-10")]
+    assert asked("Diarios") == [("2026-05-03", "2026-05-10")]
+    siar.calls.clear()
+    await tick(hass, freezer)
+    assert asked("Horarios") == [("2026-05-10", "2026-05-10")]
+
+
+async def test_small_account_gets_everything_in_turns(hass, siar, freezer):
+    siar.minute_limit = 100
+    codes = ("XX01", "XX02", "XX03")
+    entry = await setup(hass, codes)
+    assert entry.state is ConfigEntryState.LOADED
+    coordinator = entry.runtime_data
+    assert state(hass, entry, "temperature").state == "18.4"  # the first station arrives at once
+    assert state(hass, entry, "temperature", code="XX03").state == "unavailable"
+    assert coordinator.update_interval == timedelta(seconds=65)
+    for _ in range(6):
+        await tick(hass, freezer, 2)
+    for code in codes:
+        assert state(hass, entry, "temperature", code=code).state == "18.4"
+        assert state(hass, entry, "rain_today", code=code).state == "5.4"
+        assert state(hass, entry, "day_et0", code=code).state == "4.12"
+    assert coordinator.update_interval == timedelta(minutes=60)
+    assert siar.refused == 0
+    assert not hass.config_entries.flow.async_progress()
+    # no query was repeated
+    queries = [(path, tuple(item for item in q if item[0] != "token")) for path, q in siar.calls if path.startswith("Datos")]
+    assert len(queries) == len(set(queries))
+
+
+async def test_service_refusing_for_the_limit(hass, siar, freezer):
+    siar.fail["Datos"] = (403, {"MensajeRespuesta": OVER_MINUTE})
+    entry = await setup(hass)
+    assert entry.state is ConfigEntryState.LOADED
+    coordinator = entry.runtime_data
+    assert state(hass, entry, "temperature").state == "unavailable"
+    waits = [coordinator.update_interval.total_seconds()]
+    for _ in range(7):
+        await tick(hass, freezer)
+        waits.append(coordinator.update_interval.total_seconds())
+    assert waits == [65, 130, 260, 520, 1040, 2080, 3600, 3600]
+    assert not hass.config_entries.flow.async_progress()
+    assert siar.count("obtenerToken") == 1
+    siar.fail.clear()
+    await tick(hass, freezer)
+    assert state(hass, entry, "temperature").state == "18.4"
+    assert coordinator.update_interval == timedelta(minutes=60)
+
+
+async def test_daily_limit_waits_the_normal_interval(hass, siar):
+    siar.fail["Datos"] = (403, {"MensajeRespuesta": "Rebasaría el número máximo de datos permitidos en un día"})
+    entry = await setup(hass)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.update_interval == timedelta(minutes=60)
+
+
+async def test_interval_fits_the_daily_limit(hass, siar):
+    siar.day_limit = 1000
+    entry = await setup(hass, ("XX01", "XX02"))
+    # 2 stations x 48 records x 1440 min / (1000 x 0.8)
+    assert entry.runtime_data.update_interval == timedelta(minutes=173)
+    assert state(hass, entry, "requests_today", code=None).attributes["intervalo_consulta_min"] == 173
+
+
 async def test_old_records_are_not_current(hass, siar, freezer):
     entry = await setup(hass)
     siar.silent = {"XX01"}
     await tick(hass, freezer)
+    assert state(hass, entry, "temperature").state == "18.4"  # the last reading is kept for a while
+    await tick(hass, freezer, 49 * 60)
     assert state(hass, entry, "temperature").state == "unavailable"
     assert state(hass, entry, "weather", "weather").state == "unavailable"
 

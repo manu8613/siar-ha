@@ -36,11 +36,11 @@ from homeassistant.util.location import distance
 
 from .api import SiarAuthError, SiarClient, SiarConnectionError, SiarError, SiarRateLimitError, Station
 from .const import (
+    CHECK_DAYS_BACK,
     CONF_INTERVAL,
     CONF_STATIONS,
     DEFAULT_INTERVAL,
     DOMAIN,
-    HOURLY_DAYS_BACK,
     MAX_INTERVAL,
     MIN_INTERVAL,
 )
@@ -109,10 +109,21 @@ def _stations_field(options: list[SelectOptionDict]) -> SelectSelector:
 
 
 async def stations_without_data(client: SiarClient, codes: list[str]) -> list[str]:
-    """Codes with no recent half-hourly record. Raises ``SiarError``."""
+    """Codes with no recent record. Raises ``SiarError``.
+
+    Daily records are asked for: they count one per station and day, against 48
+    of the half-hourly ones, and the account has a limit per minute.
+    """
     today = dt_util.utcnow().date()
-    readings = await client.readings(codes, today - timedelta(days=HOURLY_DAYS_BACK), today, hourly=True)
+    readings = await client.readings(codes, today - timedelta(days=CHECK_DAYS_BACK), today, hourly=False)
     return sorted(set(codes) - {r.station for r in readings})
+
+
+def _limit_placeholders(client: SiarClient) -> dict[str, str]:
+    def text(value: int | None) -> str:
+        return "?" if value is None else str(value)
+
+    return {"per_minute": text(client.records_per_minute), "per_day": text(client.records_per_day)}
 
 
 class _StationStep:
@@ -126,20 +137,29 @@ class _StationStep:
     async def _check_selection(self, codes: list[str], errors: dict[str, str], placeholders: dict[str, str]) -> dict[str, Any] | None:
         """Metadata of the chosen stations, or None with ``errors`` filled in.
 
-        Stations without recent records are reported once; sending the same
-        selection again accepts them.
+        Stations without recent records, or a check stopped by the limits of the
+        account, are reported once; sending the same selection again accepts it.
         """
         if not codes:
             errors[CONF_STATIONS] = "no_stations"
             return None
+        selection = tuple(sorted(codes))
         try:
             missing = await stations_without_data(self._client, codes)
+        except SiarRateLimitError as err:
+            if self._warned != selection:
+                self._warned = selection
+                errors["base"] = "rate_limit_check"
+                placeholders["detail"] = str(err)
+                return None
+            missing = []  # the credentials are verified: the data will come in its turn
         except SiarError as err:
-            errors["base"] = _error_key(err)
+            # the credentials have already worked: a refusal here is about this query
+            errors["base"] = "request_refused" if isinstance(err, SiarAuthError) else _error_key(err)
             placeholders["detail"] = str(err)
             return None
-        if missing and self._warned != tuple(sorted(codes)):
-            self._warned = tuple(sorted(codes))
+        if missing and self._warned != selection:
+            self._warned = selection
             errors[CONF_STATIONS] = "station_without_data"
             placeholders["detail"] = ", ".join(missing)
             return None
@@ -230,7 +250,7 @@ class SiarConfigFlow(_StationStep, ConfigFlow, domain=DOMAIN):
                     data=self._credentials,
                     options={CONF_STATIONS: chosen, CONF_INTERVAL: DEFAULT_INTERVAL},
                 )
-        placeholders["count"] = str(len(choices))
+        placeholders |= {"count": str(len(choices)), **_limit_placeholders(self._client)}
         return self.async_show_form(
             step_id="stations",
             data_schema=vol.Schema({vol.Required(CONF_STATIONS, default=selected): _stations_field(choices)}),
@@ -264,6 +284,7 @@ class SiarOptionsFlow(_StationStep, OptionsFlowWithReload):
             if chosen := await self._check_selection(selected, errors, placeholders):
                 return self.async_create_entry(data={CONF_STATIONS: chosen, CONF_INTERVAL: interval})
 
+        placeholders |= _limit_placeholders(self._client)
         schema = vol.Schema(
             {
                 vol.Required(CONF_STATIONS, default=selected): _stations_field(station_choices(self.hass, self._stations, self._previous)),

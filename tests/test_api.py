@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import traceback
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import aiohttp
 import pytest
@@ -13,7 +13,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from custom_components.siar import api
 
-from .conftest import PASSWORD, USER, encrypted
+from .conftest import OVER_MINUTE, PASSWORD, USER, encrypted
 
 
 def client(hass, password: str = PASSWORD) -> api.SiarClient:
@@ -216,3 +216,66 @@ async def test_real_http_encoding_and_no_redirects(socket_enabled):
     assert seen[1][1] == {"cadena": PASSWORD}
     assert seen[2][1] == {"Usuario": encrypted(USER), "Password": encrypted(PASSWORD)}
     assert seen[3][1] == {"token": "abc+/=&"}
+
+
+@pytest.mark.parametrize(
+    ("message", "daily"),
+    [
+        (OVER_MINUTE, False),
+        ("La presente consulta rebasaría el número máximo de datos permitidos en un día", True),
+        ("Se ha superado el número máximo de peticiones por minuto", False),
+    ],
+)
+async def test_over_the_limit_is_not_bad_credentials(hass, siar, message, daily):
+    siar.fail["Datos"] = (403, {"MensajeRespuesta": message})
+    siar_client = client(hass)
+    with pytest.raises(api.SiarRateLimitError) as error:
+        await siar_client.readings(["XX01"], date(2026, 5, 9), date(2026, 5, 10), hourly=True)
+    assert error.value.daily is daily
+    assert message in str(error.value)
+    # no second login and no second try, which would spend more of the limit
+    assert siar.count("obtenerToken") == 1
+    assert siar.count("Datos") == 1
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected"),
+    [
+        (None, [("ABC", 9, 10)]),
+        (1000, [("ABC", 9, 10)]),
+        (200, [("AB", 9, 10), ("C", 9, 10)]),
+        (100, [("A", 9, 10), ("B", 9, 10), ("C", 9, 10)]),
+        (50, [("A", 10, 10), ("B", 10, 10), ("C", 10, 10), ("A", 9, 9), ("B", 9, 9), ("C", 9, 9)]),  # newest day first
+        (20, [("A", 10, 10), ("B", 10, 10), ("C", 10, 10), ("A", 9, 9), ("B", 9, 9), ("C", 9, 9)]),
+    ],
+)
+def test_plan_fits_the_limit(limit, expected):
+    siar_client = api.SiarClient(None, USER, PASSWORD)
+    siar_client.accesses = {"maxregistrosminuto": limit}
+    queries = siar_client.plan(["c", "A", "B", "a"], date(2026, 5, 9), date(2026, 5, 10), hourly=True)
+    assert [("".join(q.codes), q.start.day, q.end.day) for q in queries] == expected
+
+
+async def test_does_not_ask_for_what_will_be_refused(hass, siar, freezer):
+    siar.minute_limit = 100
+    siar_client = client(hass)
+    await siar_client.login()
+    today = date(2026, 5, 10)
+    query = siar_client.plan(["XX01", "XX02"], today, today, hourly=True)[0]
+    await siar_client.fetch(query)  # 96 of 100
+    with pytest.raises(api.SiarRateLimitError) as error:
+        await siar_client.fetch(query)
+    assert 1 <= error.value.retry_after <= 65
+    assert siar.count("Datos") == 1
+    freezer.tick(timedelta(seconds=error.value.retry_after))
+    assert await siar_client.fetch(query)
+    assert siar.refused == 0
+
+
+async def test_counts_what_others_spent(hass, siar):
+    siar.minute_limit = 100
+    siar.downloaded = [(datetime(2026, 5, 10, 12, 10, tzinfo=UTC), 90)]
+    siar_client = client(hass)
+    with pytest.raises(api.SiarRateLimitError):
+        await siar_client.readings(["XX01"], date(2026, 5, 10), date(2026, 5, 10), hourly=True)
+    assert siar.count("Datos") == 0

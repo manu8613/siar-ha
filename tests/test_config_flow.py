@@ -11,7 +11,7 @@ from homeassistant.helpers import device_registry as dr
 
 from custom_components.siar.const import CONF_INTERVAL, CONF_STATIONS, DOMAIN
 
-from .conftest import PASSWORD, USER, make_entry
+from .conftest import OVER_MINUTE, PASSWORD, USER, make_entry
 
 GOOD = {CONF_USERNAME: f" {USER.lower()} ", CONF_PASSWORD: PASSWORD}
 
@@ -76,9 +76,13 @@ async def test_stations_are_checked(hass, siar):
     result = await hass.config_entries.flow.async_configure(flow, {CONF_STATIONS: []})
     assert result["errors"] == {CONF_STATIONS: "no_stations"}
 
-    siar.fail["Horarios"] = (503, "")
+    siar.fail["Diarios"] = (503, "")
     result = await hass.config_entries.flow.async_configure(flow, {CONF_STATIONS: ["XX01"]})
     assert result["errors"] == {"base": "cannot_connect"}
+    # the credentials have already worked: never blame them for a refused data query
+    siar.fail["Diarios"] = (401, "")
+    result = await hass.config_entries.flow.async_configure(flow, {CONF_STATIONS: ["XX01"]})
+    assert result["errors"] == {"base": "request_refused"}
     siar.fail.clear()
 
     result = await hass.config_entries.flow.async_configure(flow, {CONF_STATIONS: ["XX01", "XX02"]})
@@ -86,6 +90,37 @@ async def test_stations_are_checked(hass, siar):
     assert result["description_placeholders"]["detail"] == "XX02"
     result = await hass.config_entries.flow.async_configure(flow, {CONF_STATIONS: ["XX01", "XX02"]})
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_small_account_can_add_a_station(hass, siar):
+    siar.minute_limit = 100
+    result = await start(hass)
+    assert result["description_placeholders"]["per_minute"] == "100"
+    assert result["description_placeholders"]["per_day"] == "1000000"
+    siar.calls.clear()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_STATIONS: ["XX01"]})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    # checked with daily records, one per station and day
+    assert [path for path, _ in siar.calls][0] == "Datos/Diarios/ESTACION"
+    await hass.async_block_till_done()
+    assert result["result"].state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize("limited_by_service", [True, False])
+async def test_check_stopped_by_the_limit(hass, siar, limited_by_service):
+    if not limited_by_service:
+        siar.minute_limit = 8  # known beforehand: two stations are ten records
+    result = await start(hass)
+    if limited_by_service:
+        siar.fail["Diarios"] = (403, {"MensajeRespuesta": OVER_MINUTE})
+    chosen = {CONF_STATIONS: ["XX01", "XX02"]}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], chosen)
+    assert result["errors"] == {"base": "rate_limit_check"}
+    assert siar.count("obtenerToken") == 1  # not taken for bad credentials
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], chosen)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert result["result"].state is ConfigEntryState.LOADED
 
 
 async def test_same_account_twice(hass, siar):
@@ -139,6 +174,7 @@ async def test_options_add_and_remove_stations(hass, siar):
     for chosen, interval in ((["XX01", "XX02"], 90), (["XX02"], 30)):
         result = await hass.config_entries.options.async_init(entry.entry_id)
         assert result["step_id"] == "init"
+        assert result["description_placeholders"]["per_minute"] == "1000000"
         result = await hass.config_entries.options.async_configure(result["flow_id"], {CONF_STATIONS: chosen, CONF_INTERVAL: interval})
         await hass.async_block_till_done()
         assert result["type"] is FlowResultType.CREATE_ENTRY

@@ -39,7 +39,7 @@
       },
       "stations": {
         "title": "Elige estaciones",
-        "description": "Credenciales verificadas. Hay {count} estaciones en servicio, ordenadas por distancia a tu casa. Puedes elegir una o varias.",
+        "description": "Credenciales verificadas. Hay {count} estaciones en servicio, ordenadas por distancia a tu casa. Puedes elegir una o varias. Límites de tu cuenta: {per_minute} datos por minuto y {per_day} al día (cada estación son hasta 48 datos por consulta).",
         "data": {
           "stations": "Estaciones"
         },
@@ -55,7 +55,9 @@
       "unexpected_response": "SiAR ha dado una respuesta que no se entiende. ({detail})",
       "unknown": "Error inesperado. Mira el registro de Home Assistant.",
       "no_stations": "Elige al menos una estación.",
-      "station_without_data": "Sin datos de los últimos días en: {detail}. Quítalas, o pulsa Enviar otra vez para añadirlas igualmente."
+      "station_without_data": "Sin datos de los últimos días en: {detail}. Quítalas, o pulsa Enviar otra vez para añadirlas igualmente.",
+      "rate_limit_check": "Las credenciales son correctas, pero el límite de datos de tu cuenta no deja comprobar ahora las estaciones. Pulsa Enviar otra vez para añadirlas sin comprobar: los datos llegarán respetando el límite. ({detail})",
+      "request_refused": "Las credenciales son correctas, pero SiAR ha rechazado la consulta de datos. ({detail})"
     },
     "abort": {
       "already_configured": "Esta cuenta ya está configurada. Para añadir estaciones usa «Configurar».",
@@ -68,13 +70,13 @@
     "step": {
       "init": {
         "title": "Estaciones SiAR",
-        "description": "Al quitar una estación se borran sus entidades.",
+        "description": "Al quitar una estación se borran sus entidades. Límites de tu cuenta: {per_minute} datos por minuto y {per_day} al día (cada estación son hasta 48 datos por consulta).",
         "data": {
           "stations": "Estaciones",
           "update_interval": "Consultar cada"
         },
         "data_description": {
-          "update_interval": "SiAR publica medias de 30 minutos. Cada consulta gasta parte del límite diario de tu cuenta."
+          "update_interval": "SiAR publica medias de 30 minutos. Cada consulta gasta parte del límite diario de tu cuenta. Si el límite diario no da para ello, se consultará con menos frecuencia."
         }
       }
     },
@@ -85,7 +87,9 @@
       "unexpected_response": "SiAR ha dado una respuesta que no se entiende. ({detail})",
       "unknown": "Error inesperado. Mira el registro de Home Assistant.",
       "no_stations": "Elige al menos una estación.",
-      "station_without_data": "Sin datos de los últimos días en: {detail}. Quítalas, o pulsa Enviar otra vez para añadirlas igualmente."
+      "station_without_data": "Sin datos de los últimos días en: {detail}. Quítalas, o pulsa Enviar otra vez para añadirlas igualmente.",
+      "rate_limit_check": "Las credenciales son correctas, pero el límite de datos de tu cuenta no deja comprobar ahora las estaciones. Pulsa Enviar otra vez para añadirlas sin comprobar: los datos llegarán respetando el límite. ({detail})",
+      "request_refused": "Las credenciales son correctas, pero SiAR ha rechazado la consulta de datos. ({detail})"
     },
     "abort": {
       "invalid_auth": "SiAR no acepta estas credenciales. Revisa el NIF y la contraseña y que tengas el alta en «API SiAR». ({detail})",

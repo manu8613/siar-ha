@@ -19,6 +19,7 @@ from custom_components.siar.const import CONF_INTERVAL, CONF_STATIONS, DOMAIN
 USER = "00000000T"
 PASSWORD = "Inventada+/=&?# 1"
 NOW = "2026-05-10T12:10:00+00:00"
+OVER_MINUTE = "La presente consulta rebasaría el número máximo de datos permitidos en un minuto"
 ACCESSES = {
     "NumAccesosMinutoActual": 3,
     "MaxAccesosMinuto": 30,
@@ -68,10 +69,18 @@ class FakeSiar:
         self.silent: set[str] = set()  # stations without records
         self.soil = {"XX01"}
         self.calls: list[tuple[str, list[tuple[str, str]]]] = []
+        self.minute_limit: int | None = None  # records per minute, enforced when set
+        self.day_limit = ACCESSES["MaxRegistrosDia"]  # only reported
+        self.downloaded: list[tuple[datetime, int]] = []
+        self.refused = 0  # queries refused for going over the limit
 
     @property
     def good_token(self) -> str:
         return f"token+{self.generation}="
+
+    def spent(self) -> int:
+        """Records of the last minute."""
+        return sum(count for when, count in self.downloaded if dt_util.utcnow() - when < timedelta(minutes=1))
 
     def count(self, fragment: str) -> int:
         return sum(fragment in path for path, _ in self.calls)
@@ -98,11 +107,21 @@ class FakeSiar:
         if query.get("token") != self.good_token:
             return 500, ""
         if path == "Info/ACCESOS":
-            return 200, {"datos": [ACCESSES], "MensajeRespuesta": None}
+            accesses = dict(ACCESSES, MaxRegistrosDia=self.day_limit)
+            if self.minute_limit is not None:
+                accesses.update(MaxRegistrosMinuto=self.minute_limit, RegistrosAcumuladosMinuto=self.spent())
+            return 200, {"datos": [accesses], "MensajeRespuesta": None}
         if path == "Info/ESTACIONES":
             return 200, {"datos": self.stations, "MensajeRespuesta": None}
-        ids = [code for code in query.getall("Id") if code not in self.silent]
         start, end = date.fromisoformat(query["FechaInicial"]), date.fromisoformat(query["FechaFinal"])
+        if self.minute_limit is not None:
+            # like the service: refused beforehand by the most it could bring
+            asked = len(query.getall("Id")) * ((end - start).days + 1) * (48 if "Horarios" in path else 1)
+            if self.spent() + asked > self.minute_limit:
+                self.refused += 1
+                return 403, {"MensajeRespuesta": OVER_MINUTE}
+            self.downloaded.append((dt_util.utcnow(), asked))
+        ids = [code for code in query.getall("Id") if code not in self.silent]
         make = self._hourly if "Horarios" in path else self._daily
         return 200, {"datos": [row for code in ids for row in make(code, start, end)], "MensajeRespuesta": None}
 
