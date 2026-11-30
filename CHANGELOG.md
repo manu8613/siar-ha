@@ -1,5 +1,12 @@
 # Cambios
 
+## [0.1.2] - 2026-11-30
+
+- La lista de estaciones se pide una vez al día: pedirla parece gastar el límite de datos por minuto, y la
+  comprobación que venía justo después salía rechazada.
+- Si el límite no permite comprobar las estaciones, se añaden sin pedir que se envíe dos veces.
+- Corregido: un alta dejada a medias (por ejemplo, al recargar la página) impedía empezar otra.
+
 ## [0.1.1] - 2026-11-30
 
 - Corregido: al añadir estaciones, el aviso de SiAR «La presente consulta rebasaría el número máximo de datos

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import aiohttp
 import pytest
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
@@ -113,14 +115,42 @@ async def test_check_stopped_by_the_limit(hass, siar, limited_by_service):
     result = await start(hass)
     if limited_by_service:
         siar.fail["Diarios"] = (403, {"MensajeRespuesta": OVER_MINUTE})
-    chosen = {CONF_STATIONS: ["XX01", "XX02"]}
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], chosen)
-    assert result["errors"] == {"base": "rate_limit_check"}
-    assert siar.count("obtenerToken") == 1  # not taken for bad credentials
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], chosen)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_STATIONS: ["XX01", "XX02"]})
+    # the credentials are verified: nothing else for the user to do
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert siar.count("obtenerToken") <= 2  # set-up and first refresh, never taken for bad credentials
     await hass.async_block_till_done()
     assert result["result"].state is ConfigEntryState.LOADED
+
+
+async def test_attempt_left_open_does_not_block_a_new_one(hass, siar):
+    first = await start(hass)
+    assert first["step_id"] == "stations"
+    second = await start(hass)
+    assert second["step_id"] == "stations"
+    result = await hass.config_entries.flow.async_configure(second["flow_id"], {CONF_STATIONS: ["XX01"]})
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert not hass.config_entries.flow.async_progress()
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+async def test_station_list_is_asked_for_once_a_day(hass, siar, freezer):
+    first = await start(hass)
+    hass.config_entries.flow.async_abort(first["flow_id"])
+    again = await start(hass)
+    assert again["step_id"] == "stations"
+    assert siar.count("ESTACIONES") == 1
+    assert siar.count("obtenerToken") == 2  # the credentials are checked every time
+    result = await hass.config_entries.flow.async_configure(again["flow_id"], {CONF_STATIONS: ["XX01"]})
+    await hass.async_block_till_done()
+    options = await hass.config_entries.options.async_init(result["result"].entry_id)
+    assert options["description_placeholders"]["per_minute"] == "1000000"
+    assert siar.count("ESTACIONES") == 1
+    hass.config_entries.options.async_abort(options["flow_id"])
+    freezer.tick(timedelta(hours=25))
+    await hass.config_entries.options.async_init(result["result"].entry_id)
+    assert siar.count("ESTACIONES") == 2
 
 
 async def test_same_account_twice(hass, siar):

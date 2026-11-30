@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -32,6 +32,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.location import distance
 
 from .api import SiarAuthError, SiarClient, SiarConnectionError, SiarError, SiarRateLimitError, Station
@@ -43,10 +44,13 @@ from .const import (
     DOMAIN,
     MAX_INTERVAL,
     MIN_INTERVAL,
+    STATIONS_CACHE_TIME,
 )
 from .coordinator import SiarConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+_STATIONS: HassKey[tuple[datetime, list[Station]]] = HassKey(f"{DOMAIN}_stations")
 
 
 def account_id(user: str) -> str:
@@ -108,6 +112,20 @@ def _stations_field(options: list[SelectOptionDict]) -> SelectSelector:
     return SelectSelector(SelectSelectorConfig(options=options, multiple=True, mode=SelectSelectorMode.DROPDOWN))
 
 
+async def station_list(hass: HomeAssistant, client: SiarClient) -> list[Station]:
+    """Stations of SiAR, the same for every account. Raises ``SiarError``.
+
+    Kept for a day: it is hundreds of rows, which seem to count against the data
+    limit of the account (data queries made right after it are refused).
+    """
+    now = dt_util.utcnow()
+    if (cached := hass.data.get(_STATIONS)) and now - cached[0] < STATIONS_CACHE_TIME:
+        return cached[1]
+    stations = await client.stations()
+    hass.data[_STATIONS] = (now, stations)
+    return stations
+
+
 async def stations_without_data(client: SiarClient, codes: list[str]) -> list[str]:
     """Codes with no recent record. Raises ``SiarError``.
 
@@ -137,8 +155,9 @@ class _StationStep:
     async def _check_selection(self, codes: list[str], errors: dict[str, str], placeholders: dict[str, str]) -> dict[str, Any] | None:
         """Metadata of the chosen stations, or None with ``errors`` filled in.
 
-        Stations without recent records, or a check stopped by the limits of the
-        account, are reported once; sending the same selection again accepts it.
+        Stations without recent records are reported once; sending the same
+        selection again accepts them. If the limits of the account do not allow
+        checking, the selection is accepted as it is.
         """
         if not codes:
             errors[CONF_STATIONS] = "no_stations"
@@ -147,12 +166,9 @@ class _StationStep:
         try:
             missing = await stations_without_data(self._client, codes)
         except SiarRateLimitError as err:
-            if self._warned != selection:
-                self._warned = selection
-                errors["base"] = "rate_limit_check"
-                placeholders["detail"] = str(err)
-                return None
-            missing = []  # the credentials are verified: the data will come in its turn
+            # the credentials are verified: the data will come in its turn
+            _LOGGER.debug("Estaciones sin comprobar por los límites de SiAR: %s", err)
+            missing = []
         except SiarError as err:
             # the credentials have already worked: a refusal here is about this query
             errors["base"] = "request_refused" if isinstance(err, SiarAuthError) else _error_key(err)
@@ -187,7 +203,7 @@ class SiarConfigFlow(_StationStep, ConfigFlow, domain=DOMAIN):
         password = user_input[CONF_PASSWORD]
         client = SiarClient(async_get_clientsession(self.hass), user, password)
         await client.login()
-        self._stations = await client.stations()
+        self._stations = await station_list(self.hass, client)
         self._client = client
         self._credentials = {CONF_USERNAME: user, CONF_PASSWORD: password}
 
@@ -210,7 +226,8 @@ class SiarConfigFlow(_StationStep, ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Error inesperado al comprobar las credenciales de SiAR")
                 errors["base"] = "unknown"
             else:
-                await self.async_set_unique_id(account_id(self._credentials[CONF_USERNAME]))
+                # an earlier attempt left open (page reloaded) must not block this one
+                await self.async_set_unique_id(account_id(self._credentials[CONF_USERNAME]), raise_on_progress=False)
                 if entry is None:
                     self._abort_if_unique_id_configured()
                     return await self.async_step_stations()
@@ -271,7 +288,8 @@ class SiarOptionsFlow(_StationStep, OptionsFlowWithReload):
         if not hasattr(self, "_stations"):
             client = SiarClient(async_get_clientsession(self.hass), entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD])
             try:
-                self._stations = await client.stations()
+                await client.ensure_login()
+                self._stations = await station_list(self.hass, client)
             except SiarError as err:
                 return self.async_abort(reason=_error_key(err), description_placeholders={"detail": str(err)})
             self._client = client

@@ -7,8 +7,8 @@ dispositivo con su entidad del tiempo y sus sensores, incluida la evapotranspira
 
 Proyecto personal, sin relación con el Ministerio.
 
-> **Estado:** versión 0.1.1. Con una cuenta real se ha comprobado la identificación, la lectura de límites y
-> la lista de estaciones; la descarga de datos solo se ha probado con un servicio SiAR simulado.
+> **Estado:** versión 0.1.2. Con una cuenta real se han comprobado la identificación, la lectura de límites, la
+> lista de estaciones y el formato de los datos; la integración completa descargándolos aún está por confirmar.
 
 ## Requisitos
 
@@ -33,7 +33,9 @@ Proyecto personal, sin relación con el Ministerio.
 **Las credenciales se comprueban de verdad.** El servicio de SiAR devuelve algo con aspecto de token
 incluso con una contraseña equivocada, así que la integración solo las da por buenas cuando una
 consulta protegida (los límites de tu cuenta) funciona. Después lee la lista de estaciones y comprueba
-que las elegidas tienen datos recientes (si alguna no los tiene te avisa; si envías otra vez, se añade).
+que las elegidas tienen datos recientes (si alguna no los tiene te avisa; si envías otra vez, se añade). Si el
+límite de tu cuenta no deja comprobarlo en ese momento, se añaden directamente. Tras el alta, los primeros datos
+pueden tardar unos minutos.
 Esa pantalla muestra además cuántos datos admite tu cuenta por minuto y por día.
 
 Las estaciones salen ordenadas por distancia a la ubicación de tu Home Assistant.
@@ -69,8 +71,11 @@ Cosas que conviene saber:
 ## Consumo de la cuenta
 
 SiAR limita las peticiones y también los **datos** (registros) que cada cuenta puede descargar por minuto
-y por día: uno por estación y día, o 48 por estación y día en los de media hora. Rechaza antes de
-responder las consultas que rebasarían el límite. La integración:
+y por día: cuenta uno por registro (como mucho uno por estación y día, o 48 en los de media hora) y rechaza
+las consultas que rebasarían el límite. La lista de estaciones parece contar también. **El límite es de la
+cuenta:** otro programa o integración que use la misma lo comparte. La integración:
+
+- Pide la lista de estaciones una sola vez al día.
 
 - Comprueba las estaciones con datos diarios, que gastan muy poco.
 - Descarga al principio las medias horas de ayer y hoy; después, solo las de hoy. Los datos diarios, cada 3 horas.
