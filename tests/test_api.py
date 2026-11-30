@@ -279,3 +279,20 @@ async def test_counts_what_others_spent(hass, siar):
     with pytest.raises(api.SiarRateLimitError):
         await siar_client.readings(["XX01"], date(2026, 5, 10), date(2026, 5, 10), hourly=True)
     assert siar.count("Datos") == 0
+
+
+def test_record_with_every_field_of_the_service():
+    """Field names as the service sends them, values invented."""
+    fields = (
+        "TempMedia TempMax HorMinTempMax TempMin HorMinTempMin HumedadMedia HumedadMax HorMinHumMax humedadMin HorMinHumMin "
+        "VelViento DirViento VelVientoMax HorMinVelMax DirVientoVelMax Radiacion Precipitacion EtPMon PePMon"
+    )
+    names = fields.split()
+    row = {"Fecha": "2026-05-09T00:00:00", "Estacion": "XX01"} | {name: float(index) for index, name in enumerate(names, 1)}
+    row |= {"TempSuelo1": None, "TempSuelo2": None, "CodTempSuelo1": None, "CodTempSuelo2": None}
+    [reading] = api.parse_readings({"datos": [row], "MensajeRespuesta": None}, hourly=False)
+    assert reading.time == datetime(2026, 5, 9, tzinfo=UTC)
+    assert reading.values["humidity_min"] == 9.0
+    assert reading.values["et0"] == 18.0
+    assert set(reading.values) == set(api.DAILY_FIELDS.values())
+    assert None not in reading.values.values()

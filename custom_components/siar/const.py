@@ -17,6 +17,7 @@ DAILY_REFRESH: Final = timedelta(hours=3)  # daily records change once a day
 HOURLY_DAYS_BACK: Final = 1  # first download: yesterday (for today's rain in local time) and today
 DAILY_DAYS_BACK: Final = 7
 CHECK_DAYS_BACK: Final = 4  # daily records asked for to check a station in the set-up
+STATIONS_CACHE_TIME: Final = timedelta(hours=24)  # the station list rarely changes
 QUOTA_SHARE: Final = 0.8  # part of the daily record limit that refreshes may use
 STALLS_BEFORE_WARNING: Final = 3
 STALE_AFTER: Final = timedelta(hours=48)  # older half-hourly records are not "current"

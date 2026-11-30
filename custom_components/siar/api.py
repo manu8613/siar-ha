@@ -11,9 +11,10 @@ Agriculture, Fisheries and Food.
 credentials, so a login only counts once a protected request (``Info/ACCESOS``)
 has worked with it.
 
-An account may download only so many *records* ("datos") per minute and per day:
-one per station and day, or 48 per station and day for half-hourly data. The
-service refuses, with HTTP 403, a query that would go over the limit, so queries
+An account may download only so many *records* ("datos") per minute and per day.
+With a real account, a data query counted one per record returned (at most one per
+station and day, or 48 for half-hourly data) and reading the limits counted one.
+The service refuses, with HTTP 403, a query that would go over a limit, so queries
 are cut to size and counted here (see ``plan`` and ``fetch``).
 
 Every secret travels in the query string (that is how the API is designed), so
