@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "siar"
+SERVICE_GET_READINGS: Final = "get_readings"  # half hours held, for other uses
 
 CONF_STATIONS: Final = "stations"
 CONF_INTERVAL: Final = "update_interval"

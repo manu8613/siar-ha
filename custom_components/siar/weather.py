@@ -6,7 +6,7 @@ from typing import Any
 
 from homeassistant.components.weather import WeatherEntity
 from homeassistant.const import UnitOfSpeed, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
@@ -64,6 +64,17 @@ class SiarWeather(SiarStationEntity, WeatherEntity):
     @property
     def wind_bearing(self) -> float | None:
         return self._value("wind_bearing")
+
+    async def async_get_readings(self) -> ServiceResponse:
+        """Answer of the action ``siar.get_readings``: what is in memory, without asking SiAR."""
+        return {
+            "station": self.code,
+            "name": self.info.get("name") or self.code,
+            "latitude": self.info.get("latitude"),
+            "longitude": self.info.get("longitude"),
+            # ``time``: UTC end of the half hour
+            "readings": [{"time": r.time.isoformat(), **r.values} for r in self.coordinator.half_hours(self.code)],
+        }
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:

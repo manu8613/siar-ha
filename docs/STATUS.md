@@ -1,11 +1,12 @@
 # Estado
 
-Actualizado: 2026-11-30 · versión 0.1.2 (rama `claude/lista-estaciones`)
+Actualizado: 2026-11-30 · 0.1.2 publicada · 0.2.0 en PR (rama `claude/lecturas-recientes`)
 
 ## Hecho
-- v0.1.0 y v0.1.1 publicadas (PR #1 y #2).
+- v0.1.0, v0.1.1 y v0.1.2 publicadas (PR #1, #2 y #3).
 - 0.1.2: lista de estaciones guardada un día, alta sin segundo envío y alta abandonada que ya no bloquea.
-- 104 pruebas en verde con Home Assistant 2026.8.0 y 2026.10.4.
+- 0.2.0: acción `siar.get_readings` (medias horas en memoria, sin consultas), que usa Centro de Control.
+- 105 pruebas en verde con Home Assistant 2026.8.0 y 2026.10.4.
 - Recorrido en Home Assistant 2026.11.3 con un SiAR simulado en el que la lista de estaciones gasta el límite:
   alta con un solo envío y datos pocos minutos después.
 
@@ -23,7 +24,7 @@ Actualizado: 2026-11-30 · versión 0.1.2 (rama `claude/lista-estaciones`)
   forzándolo a 2026.11.3.
 
 ## Pendiente / próximo paso
-1. Fusionar el PR de 0.1.2 (la fusión publica la release).
+1. Fusionar el PR de 0.2.0 (la fusión publica la release); antes que el de Centro de Control que la usa.
 2. Instalar (con copia de seguridad previa) y comprobar que llegan los datos.
 3. Valorar proponer el icono a `home-assistant/brands` si la tienda lo pide.
 

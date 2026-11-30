@@ -129,6 +129,10 @@ class SiarCoordinator(DataUpdateCoordinator[SiarData]):
             self._daily_at = now
         return queries
 
+    def half_hours(self, code: str) -> list[Reading]:
+        """Half-hourly records held for a station, oldest first."""
+        return sorted((r for (station, _), r in self._hourly.items() if station == code), key=lambda r: r.time)
+
     def _forget_plan(self) -> None:
         self._pending = []
         self._daily_at = None

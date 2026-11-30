@@ -159,5 +159,11 @@
         "name": "Requests today"
       }
     }
+  },
+  "services": {
+    "get_readings": {
+      "name": "Get half-hourly readings",
+      "description": "Returns the half-hourly records of the station that the integration already holds (yesterday and today, sometimes one day more). It asks SiAR for nothing."
+    }
   }
 }

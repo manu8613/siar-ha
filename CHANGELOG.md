@@ -1,5 +1,10 @@
 # Cambios
 
+## [0.2.0] - 2026-11-30
+
+- Acción nueva `siar.get_readings`: entrega las medias horas de una estación que la integración ya tiene
+  descargadas, para automatizaciones y otras integraciones. No hace ninguna consulta a SiAR.
+
 ## [0.1.2] - 2026-11-30
 
 - La lista de estaciones se pide una vez al día: pedirla parece gastar el límite de datos por minuto, y la

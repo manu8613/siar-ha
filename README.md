@@ -68,6 +68,24 @@ Cosas que conviene saber:
   pluviómetro, ventoso a partir de 10,8 m/s y, con el sol a más de 10°, la radiación medida frente a la de
   un cielo despejado. De noche, sin lluvia ni viento, el estado es desconocido.
 
+## Medias horas para otros usos
+
+La acción `siar.get_readings` devuelve las medias horas de una estación que la integración **ya tiene
+descargadas** (ayer y hoy, a veces un día más): no hace ninguna consulta a SiAR. Sirve para automatizaciones
+y para que otras integraciones usen los datos sin pedir credenciales ni gastar el límite de la cuenta.
+
+```yaml
+action: siar.get_readings
+target:
+  entity_id: weather.siar_estacion_inventada_xx01
+response_variable: siar
+```
+
+La respuesta trae, por cada entidad: `station`, `name`, `latitude`, `longitude` y `readings`, una lista
+ordenada con `time` (fin de la media hora, en UTC), `temperature` (°C), `humidity` (%), `irradiance` (W/m²),
+`wind_speed` (m/s), `wind_bearing` (°), `precipitation` (mm) y `soil_temperature_1` y `_2` (°C); lo que la
+estación no mide llega vacío. Si la entidad del tiempo no está disponible, no hay respuesta para ella.
+
 ## Consumo de la cuenta
 
 SiAR limita las peticiones y también los **datos** (registros) que cada cuenta puede descargar por minuto

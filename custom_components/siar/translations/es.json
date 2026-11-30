@@ -159,5 +159,11 @@
         "name": "Peticiones de hoy"
       }
     }
+  },
+  "services": {
+    "get_readings": {
+      "name": "Obtener las medias horas",
+      "description": "Devuelve las medias horas de la estación que la integración ya tiene descargadas (ayer y hoy, a veces un día más). No hace ninguna consulta a SiAR."
+    }
   }
 }

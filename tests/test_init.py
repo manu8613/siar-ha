@@ -40,6 +40,26 @@ async def tick(hass, freezer, minutes: int = 61):
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
+async def test_get_readings_answers_from_memory(hass, siar):
+    entry = await setup(hass, ("XX01", "XX02"))
+    first = entity(hass, entry, "weather", "weather")
+    second = entity(hass, entry, "weather", "weather", "XX02")
+    asked = len(siar.calls)
+    response = await hass.services.async_call(DOMAIN, "get_readings", {"entity_id": [first, second]}, blocking=True, return_response=True)
+    assert len(siar.calls) == asked  # nothing is asked to SiAR
+    assert set(response) == {first, second}
+    station = response[first]
+    assert station["station"] == "XX01"
+    assert station["latitude"] is not None and station["longitude"] is not None
+    times = [reading["time"] for reading in station["readings"]]
+    assert times == sorted(times) and len(times) == len(set(times))
+    latest = station["readings"][-1]
+    assert latest["time"] == "2026-05-10T12:00:00+00:00"
+    assert latest["irradiance"] == 800.0
+    assert latest["temperature"] == 18.4
+    assert {"humidity", "wind_speed", "wind_bearing", "precipitation", "soil_temperature_1"} <= set(latest)
+
+
 async def test_values(hass, siar):
     entry = await setup(hass)
     assert entry.state is ConfigEntryState.LOADED
