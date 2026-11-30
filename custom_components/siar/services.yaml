@@ -1,0 +1,5 @@
+get_readings:
+  target:
+    entity:
+      integration: siar
+      domain: weather

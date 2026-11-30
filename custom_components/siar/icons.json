@@ -11,5 +11,10 @@
         "default": "mdi:counter"
       }
     }
+  },
+  "services": {
+    "get_readings": {
+      "service": "mdi:table-clock"
+    }
   }
 }

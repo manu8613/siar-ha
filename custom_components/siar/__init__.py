@@ -2,17 +2,36 @@
 
 from __future__ import annotations
 
+from homeassistant.components.weather import DOMAIN as WEATHER_DOMAIN
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, SupportsResponse
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import service
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
 from .api import SiarClient
-from .const import CONF_STATIONS, DOMAIN
+from .const import CONF_STATIONS, DOMAIN, SERVICE_GET_READINGS
 from .coordinator import SiarConfigEntry, SiarCoordinator
 from .entity import account_device
 
 PLATFORMS = [Platform.SENSOR, Platform.WEATHER]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the actions."""
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_GET_READINGS,
+        entity_domain=WEATHER_DOMAIN,
+        schema=None,
+        func="async_get_readings",
+        supports_response=SupportsResponse.ONLY,
+    )
+    return True
 
 
 def _wanted_devices(entry: SiarConfigEntry) -> set[tuple[str, str]]:
