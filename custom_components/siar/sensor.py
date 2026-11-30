@@ -222,6 +222,10 @@ class SiarRequestsSensor(CoordinatorEntity[SiarCoordinator], SensorEntity):
             "maximo_peticiones_minuto": "maxaccesosminuto",
             "registros_hoy": "registrosacumuladosdia",
             "maximo_registros_dia": "maxregistrosdia",
+            "maximo_registros_minuto": "maxregistrosminuto",
         }
         accesses = self.coordinator.data.accesses
-        return {name: int(value) for name, key in names.items() if (value := accesses.get(key)) is not None}
+        result = {name: int(value) for name, key in names.items() if (value := accesses.get(key)) is not None}
+        # longer than the chosen one if the daily limit of records asks for it
+        result["intervalo_consulta_min"] = int(self.coordinator.normal_interval().total_seconds() // 60)
+        return result

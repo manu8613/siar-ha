@@ -39,7 +39,7 @@
       },
       "stations": {
         "title": "Choose stations",
-        "description": "Credentials verified. {count} stations in service, nearest to your home first. Choose one or several.",
+        "description": "Credentials verified. {count} stations in service, nearest to your home first. Choose one or several. Your account's limits: {per_minute} records per minute and {per_day} per day (each station is up to 48 records per query).",
         "data": {
           "stations": "Stations"
         },
@@ -55,7 +55,9 @@
       "unexpected_response": "SiAR sent an unexpected answer. ({detail})",
       "unknown": "Unexpected error. Check the Home Assistant log.",
       "no_stations": "Choose at least one station.",
-      "station_without_data": "No data in the last days for: {detail}. Remove them, or press Submit again to add them anyway."
+      "station_without_data": "No data in the last days for: {detail}. Remove them, or press Submit again to add them anyway.",
+      "rate_limit_check": "The credentials are right, but your account's data limit does not allow checking the stations now. Press Submit again to add them unchecked: data will arrive within the limit. ({detail})",
+      "request_refused": "The credentials are right, but SiAR refused the data query. ({detail})"
     },
     "abort": {
       "already_configured": "This account is already set up. Use Configure to add stations.",
@@ -68,13 +70,13 @@
     "step": {
       "init": {
         "title": "SiAR stations",
-        "description": "Removing a station deletes its entities.",
+        "description": "Removing a station deletes its entities. Your account's limits: {per_minute} records per minute and {per_day} per day (each station is up to 48 records per query).",
         "data": {
           "stations": "Stations",
           "update_interval": "Update every"
         },
         "data_description": {
-          "update_interval": "SiAR publishes 30-minute means. Each update uses part of your account's daily limit."
+          "update_interval": "SiAR publishes 30-minute means. Each update uses part of your account's daily limit. If the daily limit is not enough, updates will be less frequent."
         }
       }
     },
@@ -85,7 +87,9 @@
       "unexpected_response": "SiAR sent an unexpected answer. ({detail})",
       "unknown": "Unexpected error. Check the Home Assistant log.",
       "no_stations": "Choose at least one station.",
-      "station_without_data": "No data in the last days for: {detail}. Remove them, or press Submit again to add them anyway."
+      "station_without_data": "No data in the last days for: {detail}. Remove them, or press Submit again to add them anyway.",
+      "rate_limit_check": "The credentials are right, but your account's data limit does not allow checking the stations now. Press Submit again to add them unchecked: data will arrive within the limit. ({detail})",
+      "request_refused": "The credentials are right, but SiAR refused the data query. ({detail})"
     },
     "abort": {
       "invalid_auth": "SiAR does not accept these credentials. Check the NIF and password and that API SiAR access is enabled. ({detail})",

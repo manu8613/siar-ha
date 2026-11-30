@@ -7,8 +7,8 @@ dispositivo con su entidad del tiempo y sus sensores, incluida la evapotranspira
 
 Proyecto personal, sin relación con el Ministerio.
 
-> **Estado:** primera versión (0.1.0). Probada con un servicio SiAR simulado a partir del manual oficial
-> de la API v2.2; falta confirmarla con una cuenta real.
+> **Estado:** versión 0.1.1. Con una cuenta real se ha comprobado la identificación, la lectura de límites y
+> la lista de estaciones; la descarga de datos solo se ha probado con un servicio SiAR simulado.
 
 ## Requisitos
 
@@ -34,6 +34,7 @@ Proyecto personal, sin relación con el Ministerio.
 incluso con una contraseña equivocada, así que la integración solo las da por buenas cuando una
 consulta protegida (los límites de tu cuenta) funciona. Después lee la lista de estaciones y comprueba
 que las elegidas tienen datos recientes (si alguna no los tiene te avisa; si envías otra vez, se añade).
+Esa pantalla muestra además cuántos datos admite tu cuenta por minuto y por día.
 
 Las estaciones salen ordenadas por distancia a la ubicación de tu Home Assistant.
 Con el botón **Configurar** puedes añadir o quitar estaciones y cambiar cada cuánto se consulta
@@ -67,9 +68,20 @@ Cosas que conviene saber:
 
 ## Consumo de la cuenta
 
-Con hasta 10 estaciones y consulta cada 60 minutos son unas 60 peticiones al día (el doble cada 30),
-más las de volver a identificarse cuando caduca el token. Cada cuenta tiene un límite diario y por
-minuto; puedes verlo en el sensor «Peticiones de hoy».
+SiAR limita las peticiones y también los **datos** (registros) que cada cuenta puede descargar por minuto
+y por día: uno por estación y día, o 48 por estación y día en los de media hora. Rechaza antes de
+responder las consultas que rebasarían el límite. La integración:
+
+- Comprueba las estaciones con datos diarios, que gastan muy poco.
+- Descarga al principio las medias horas de ayer y hoy; después, solo las de hoy. Los datos diarios, cada 3 horas.
+- Trocea las consultas según tu límite por minuto. Lo que no cabe se pide unos minutos después, así que
+  con muchas estaciones o un límite bajo algunas tardan en aparecer.
+- Si SiAR responde que se ha llegado al límite, espera (cada vez más, hasta tu intervalo) sin darlo por un
+  problema de contraseña.
+- Si el límite diario no da para tu intervalo, consulta con menos frecuencia.
+
+Con hasta 10 estaciones, sin trocear y cada 60 minutos, son unas 60 peticiones al día. El sensor
+«Peticiones de hoy» muestra en sus atributos los límites de la cuenta y el intervalo que se está usando.
 
 ## Seguridad
 

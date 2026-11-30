@@ -11,6 +11,11 @@ Agriculture, Fisheries and Food.
 credentials, so a login only counts once a protected request (``Info/ACCESOS``)
 has worked with it.
 
+An account may download only so many *records* ("datos") per minute and per day:
+one per station and day, or 48 per station and day for half-hourly data. The
+service refuses, with HTTP 403, a query that would go over the limit, so queries
+are cut to size and counted here (see ``plan`` and ``fetch``).
+
 Every secret travels in the query string (that is how the API is designed), so
 no URL may ever reach a log or an error message, and redirects are not followed.
 """
@@ -21,6 +26,7 @@ import asyncio
 import json
 import math
 import re
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -33,7 +39,11 @@ TIMEOUT = 30  # s
 MAX_IDS = 10  # stations per data request
 INVALID = -999.0  # -999: no sensor; -6999 / -99999: datalogger failure
 
-_LIMIT_WORDS = ("limite", "límite", "superad", "excedid", "excede", "demasiadas")
+HALF_HOURS = 48  # half-hourly records of one station in one day
+RETRY_AFTER = 65.0  # s, a little over the minute of the limits
+
+# "La presente consulta rebasaría el número máximo de datos permitidos en un minuto"
+_LIMIT_WORDS = ("limite", "límite", "máximo", "maximo", "rebas", "superad", "excedid", "excede", "demasiadas")
 
 
 class SiarError(Exception):
@@ -57,7 +67,16 @@ class SiarAuthError(SiarError):
 
 
 class SiarRateLimitError(SiarError):
-    """Request or record limit of the account exceeded."""
+    """Request or record limit of the account exceeded.
+
+    ``retry_after`` is how long to wait, in seconds. ``daily`` marks the limit of
+    the day.
+    """
+
+    def __init__(self, message: str, *, retry_after: float = RETRY_AFTER, daily: bool = False) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.daily = daily
 
 
 class SiarResponseError(SiarError):
@@ -99,6 +118,21 @@ class Reading:
     station: str
     time: datetime
     values: Mapping[str, float | None]
+
+
+@dataclass(frozen=True, slots=True)
+class Query:
+    """One data request, small enough for the limits of the account."""
+
+    codes: tuple[str, ...]
+    start: date
+    end: date
+    hourly: bool
+
+    @property
+    def records(self) -> int:
+        """Records it asks for, which is what the service counts."""
+        return len(self.codes) * ((self.end - self.start).days + 1) * (HALF_HOURS if self.hourly else 1)
 
 
 # JSON field (lower case) -> key used by the integration
@@ -273,7 +307,8 @@ def _classify(status: int, text: str) -> SiarError:
     detail = f"HTTP {status}: {text}" if text else f"HTTP {status}"
     lowered = text.lower()
     if status == 429 or (status in (200, 401, 403) and any(word in lowered for word in _LIMIT_WORDS)):
-        return SiarRateLimitError(detail)
+        daily = "minuto" not in lowered and any(word in lowered for word in ("día", "dia ", "diario"))
+        return SiarRateLimitError(detail, daily=daily)
     if status in (401, 403):
         return SiarAuthError(detail)
     if status == 500:
@@ -300,6 +335,34 @@ class SiarClient:
         self._secrets: set[str] = {value for value in (user, password) if len(value) >= 3}
         self._lock = asyncio.Lock()
         self.accesses: dict[str, float | None] = {}
+        self._downloaded: list[tuple[float, int]] = []  # (monotonic time, records) of the last minute
+
+    def _limit(self, key: str) -> int | None:
+        value = self.accesses.get(key)
+        return int(value) if value and value > 0 else None
+
+    @property
+    def records_per_minute(self) -> int | None:
+        """Limit of the account, None if unknown."""
+        return self._limit("maxregistrosminuto")
+
+    @property
+    def records_per_day(self) -> int | None:
+        """Limit of the account, None if unknown."""
+        return self._limit("maxregistrosdia")
+
+    def _spent(self) -> int:
+        """Records downloaded in the last minute."""
+        now = time.monotonic()
+        self._downloaded = [(when, count) for when, count in self._downloaded if now - when < 60]
+        return sum(count for _, count in self._downloaded)
+
+    def _store_accesses(self, payload: Any) -> None:
+        self.accesses = self._parse_accesses(payload)
+        # the account may have been used elsewhere in this minute
+        used = int(self.accesses.get("registrosacumuladosminuto") or 0)
+        if (extra := used - self._spent()) > 0:
+            self._downloaded.append((time.monotonic(), extra))
 
     def _redact(self, text: str) -> str:
         for secret in sorted(self._secrets, key=len, reverse=True):
@@ -358,8 +421,13 @@ class SiarClient:
             user = await self._auth_string("Autenticacion/cifrarCadena", [("cadena", self._user)], "el usuario cifrado")
             password = await self._auth_string("Autenticacion/cifrarCadena", [("cadena", self._password)], "la contraseña cifrada")
             token = await self._auth_string("Autenticacion/obtenerToken", [("Usuario", user), ("Password", password)], "el token")
-            self.accesses = self._parse_accesses(await self._get("Info/ACCESOS", [("token", token)]))
+            self._store_accesses(await self._get("Info/ACCESOS", [("token", token)]))
             self._token = token
+
+    async def ensure_login(self) -> None:
+        """Log in unless there is a token already: the limits are then known."""
+        if not self._token:
+            await self.login()
 
     @staticmethod
     def _parse_accesses(payload: Any) -> dict[str, float | None]:
@@ -386,7 +454,7 @@ class SiarClient:
 
     async def refresh_accesses(self) -> dict[str, float | None]:
         """Usage and limits of the account."""
-        self.accesses = self._parse_accesses(await self._protected("Info/ACCESOS", []))
+        self._store_accesses(await self._protected("Info/ACCESOS", []))
         return self.accesses
 
     async def stations(self) -> list[Station]:
@@ -396,15 +464,63 @@ class SiarClient:
             raise SiarResponseError("SiAR no devuelve ninguna estación")
         return result
 
+    def plan(self, codes: Iterable[str], start: date, end: date, *, hourly: bool) -> list[Query]:
+        """Cut a download into queries that fit in the limit per minute.
+
+        Whole periods of several stations when possible; else one day at a time,
+        newest first. The smallest query is one station and one day.
+        """
+        wanted = sorted({code.upper() for code in codes})
+        if not wanted:
+            return []
+        limit = self.records_per_minute
+        per_day = HALF_HOURS if hourly else 1
+        days = (end - start).days + 1
+        if limit is None or per_day * days <= limit:
+            periods = [(start, end)]
+        else:
+            periods = [(end - timedelta(days=back), end - timedelta(days=back)) for back in range(days)]
+        queries = []
+        for first_day, last_day in periods:
+            size = MAX_IDS
+            if limit is not None:
+                size = max(1, min(size, limit // (per_day * ((last_day - first_day).days + 1))))
+            for first in range(0, len(wanted), size):
+                queries.append(Query(tuple(wanted[first : first + size]), first_day, last_day, hourly))
+        return queries
+
+    async def fetch(self, query: Query) -> list[Reading]:
+        """Records of one query.
+
+        Raises ``SiarRateLimitError`` without asking if it would not fit in what is
+        left of this minute. With nothing spent the service decides: ``records`` is
+        the most a query can bring, and it may count less.
+        """
+        await self.ensure_login()
+        limit = self.records_per_minute
+        if limit is not None and (spent := self._spent()) and spent + query.records > limit:
+            now = time.monotonic()
+            freed = 0
+            wait = RETRY_AFTER
+            for when, count in self._downloaded:
+                freed += count
+                if spent - freed == 0 or spent - freed + query.records <= limit:
+                    wait = max(1.0, 60 - (now - when)) + 5
+                    break
+            raise SiarRateLimitError(f"Límite de tu cuenta: {limit} datos por minuto", retry_after=wait)
+        path = f"Datos/{'Horarios' if query.hourly else 'Diarios'}/ESTACION"
+        params = [("Id", code) for code in query.codes]
+        params += [("FechaInicial", query.start.isoformat()), ("FechaFinal", query.end.isoformat())]
+        if not query.hourly:
+            params.append(("DatosCalculados", "true"))
+        readings = parse_readings(await self._protected(path, params), hourly=query.hourly)
+        self._downloaded.append((time.monotonic(), query.records))
+        return [reading for reading in readings if reading.station in query.codes]
+
     async def readings(self, codes: Iterable[str], start: date, end: date, *, hourly: bool) -> list[Reading]:
         """Half-hourly (``hourly``) or daily records of several stations."""
-        wanted = sorted({code.upper() for code in codes})
-        path = f"Datos/{'Horarios' if hourly else 'Diarios'}/ESTACION"
-        extra = [("FechaInicial", start.isoformat()), ("FechaFinal", end.isoformat())]
-        if not hourly:
-            extra.append(("DatosCalculados", "true"))
+        await self.ensure_login()
         result: list[Reading] = []
-        for first in range(0, len(wanted), MAX_IDS):
-            ids = [("Id", code) for code in wanted[first : first + MAX_IDS]]
-            result.extend(parse_readings(await self._protected(path, [*ids, *extra]), hourly=hourly))
-        return [reading for reading in result if reading.station in wanted]
+        for query in self.plan(codes, start, end, hourly=hourly):
+            result.extend(await self.fetch(query))
+        return result
